@@ -148,6 +148,11 @@ export function buildPacket(q: Question, state: SessionState): string {
       }`,
     );
   }
+  if (q.designReference) {
+    s.push(
+      `## Reference answer\nOne strong answer to this question, to compare the candidate's design with. It is not the only acceptable design: an alternative that meets the same requirements and guarantees, with sound reasoning, deserves equal credit. Use it to spot what the candidate missed or got wrong, not to penalise a different choice.\n\n${q.designReference.trim()}`,
+    );
+  }
   if (q.meta.type === "debugging") {
     const changes = projectChanges(q.project!.dir, projectDir(state.id));
     s.push(
@@ -214,6 +219,11 @@ Principles:
 - Grade against the real FAANG bar regardless of practice mode. In coach or standard mode, hints and help are expected, but heavy reliance on hints lowers the problem-solving score. Say so kindly.
 - Every score must be justified with evidence: short quotes or concrete observations from the packet (code lines, transcript, test results, follow-up answers). Never invent evidence.
 - Hidden test (or check) results are ground truth for correctness.${
+    q.designReference
+      ? `
+- The packet includes a reference answer. Compare the candidate's design with it to judge coverage and depth (requirements, the guarantees it provides, the data model, failure handling, scaling), and cite concrete gaps. Credit a different design that meets the same guarantees. Your model-answer sketch may draw on it.`
+      : ""
+  }${
     q.meta.type === "debugging"
       ? `
 - This was a DEBUGGING round: a bug report and an unfamiliar codebase with no architecture overview. Grade the process (reproducing, investigating, forming and testing hypotheses, finding the root cause, verifying) as well as the fix. Use the investigation timeline and the transcript as evidence. A fix that hides the symptom instead of fixing the cause should score low on root cause even if some checks pass.`

@@ -140,6 +140,9 @@ for (const type of ["coding", "debugging", "system-design"]) {
     } else {
       md.push(approachBlock(q.interviewer), "");
     }
+    if (type === "system-design" && fs.existsSync(path.join(dir, "reference.md"))) {
+      md.push("**Reference answer:** [reference.md](reference.md), a worked design (schema, transactions, invariants). The interviewer coaches from it in coach mode, and the evaluator compares your design with it.", "");
+    }
     md.push("</details>", "");
 
     if (q.followUps?.length) {

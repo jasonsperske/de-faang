@@ -161,6 +161,11 @@ export interface Question {
   /** Tests of the first part (all tests for a single-part question). */
   tests?: { public: TestCase[]; hidden: TestCase[] };
   reference?: string; // python reference solution, used to compute expected output for custom inputs
+  /**
+   * System design questions: an optional reference answer (reference.md). The interviewer gets it only in
+   * coach mode, to generate hints from; the evaluator always gets it, to compare the design against.
+   */
+  designReference?: string;
   /** Debugging questions: the project the candidate debugs (a copy goes into each session). */
   project?: { dir: string; command: string[]; open?: string };
 }
@@ -192,7 +197,11 @@ function loadQuestion(dir: string): Question {
     q.project = { dir: path.join(dir, "project"), command: meta.app?.command ?? ["npm", "run", "dev"], open: meta.app?.open };
     return q;
   }
-  if (meta.type !== "coding") return q;
+  if (meta.type !== "coding") {
+    const ref = path.join(dir, "reference.md");
+    if (meta.type === "system-design" && fs.existsSync(ref)) q.designReference = fs.readFileSync(ref, "utf8");
+    return q;
+  }
 
   if (meta.parts) {
     q.parts = meta.parts.map((p, index) => {
