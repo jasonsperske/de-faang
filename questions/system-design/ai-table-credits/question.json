@@ -1,0 +1,60 @@
+{
+  "id": "ai-table-credits",
+  "title": "Design Credit Metering for AI Functions in a Data Table",
+  "type": "system-design",
+  "difficulty": "hard",
+  "durationMinutes": 45,
+  "tags": ["system-design", "metering", "ledger", "concurrency", "job-queues", "llm"],
+  "rubric": "system-design",
+  "followUps": [
+    "A user with 1,000 credits starts a 5,000-row column run at 1 credit per cell, and at the same moment starts a single-cell call from another tab. Walk through exactly what each request does to the balance, and show that the balance can never go below zero.",
+    "A worker gets a successful response from the AI provider for a cell, then crashes before it records the result or the charge. What happens to that cell, to the user's credits, and to what you pay the provider? Where does each guarantee come from?",
+    "Your nightly reconciliation finds a user whose ledger shows 120 credits more spent than the number of cells that have results. List the bugs or failures that could cause this, and how your design detects and repairs each one.",
+    "The AI provider has an outage for 20 minutes in the middle of thousands of column runs. What do users see, what happens to their reserved credits, and what happens when the provider recovers?",
+    "Product now wants team workspaces where 500 members share one credit pool, with optional per-member caps. What changes in your design, and where does contention appear?"
+  ],
+  "interviewer": {
+    "approach": "Strong answers treat credits as money: an append-only ledger with idempotent entries, and a reserve-then-settle (authorization/capture) flow, rather than a counter that is decremented per cell. Requirements: single-cell and whole-column runs; price known up front (fixed per function); a pre-run estimate; hard guarantee that spend never exceeds budget under concurrent runs; failed calls refunded; cancel a run and release unspent credits; live progress and balance; results written into cells. Estimates: ~200M cell calls/day is ~2.3k/s average, ~25k/s peak; provider latency 1-20 s means ~100k-250k calls in flight at peak, so execution is a queue plus a worker pool bounded by the provider's limits, not a synchronous request. A single 50k-row run at 200 concurrent cells finishing every ~5 s is ~40 completions/s for ONE user, which is exactly why per-cell debits on a single balance row create a hot key. Core accounting: per-user account row with balance and reserved (or available = balance - holds), sharded by user id; every change is a ledger entry with a unique idempotency key in the same transaction as the balance update (conditional update: UPDATE ... SET reserved = reserved + :n WHERE available >= :n). Column run: compute cost = rows x price; atomically place a hold for the full amount (or for as many rows as the budget covers, after the user confirms a partial run) in one transaction keyed by run id; then fan out cell tasks. Cells draw against the run's hold, not the user's balance, so per-cell work never touches the hot row: the worker records the cell outcome (succeeded/failed) idempotently keyed by (run_id, row_id) on the run's own state, and settlement is batched: periodically and at run completion, capture = succeeded x price and release = remaining hold, as one ledger transaction per batch. For very long runs, a chunked/lease variant (reserve 1,000 cells at a time) avoids locking the whole budget for hours; candidate should name the tradeoff (less budget locked vs. the run stalling mid-way if other spending drains the balance). Single-cell calls use the same flow with a run of one. Failures: retry transient errors (429, 5xx, timeouts) with backoff and a cap; content-filter / bad-input errors fail immediately; a cell that ends failed simply is not captured, so the refund is the release of its share of the hold, never a separate credit write that can be lost or doubled. Ambiguous outcomes (timeout after the provider may have done the work): policy is the user is not charged, and the platform eats provider cost; idempotency on (run_id, row_id) guarantees at most one charge even if the call is executed twice. Crashes: tasks are leased from the queue with a visibility timeout and redelivered; results write is a conditional upsert on (run_id, row_id, attempt) so redelivery cannot double-capture. Holds have an expiry; a sweeper releases holds of runs that are dead (no heartbeat), so credits are never stranded. Reconciliation: a periodic job checks ledger sums against account balances and captured cells against stored results, and alerts on drift. Scheduling: per-run task queues with weighted fair scheduling across users, per-user and per-plan concurrency caps, and a global token bucket matching the provider's rate limit so one 50k-row run cannot starve everyone; priority lane for interactive single-cell calls. Results: workers write cell values in batches to the table store; progress (done/failed/remaining, credits spent) pushed to clients over websocket/SSE from the run record. Cancel: mark run cancelled, workers skip un-started tasks, in-flight cells finish, settle releases the rest. Budget changes mid-run: existing holds are honored; new holds use the new budget. Multiple tabs/devices/API all go through the same reservation path, so there is no client-side budget check to race. Scale: millions of users is a sharded key-value or SQL store keyed by user id; the ledger is append-only and partitioned by user and time; hot paths per second are bounded by run starts and batch settlements, not by cell completions.",
+    "hints": [
+      "If two column runs start at the same instant from two tabs, what single operation decides whether each one is allowed to start? What makes that operation atomic?",
+      "Does every cell completion have to touch the user's balance? What if the money moved once at the start of the run and once at the end?",
+      "How do credit card payments handle not knowing the final amount up front? Authorization versus capture.",
+      "A refund is a write too. What happens if it is lost, or applied twice? Could a failed cell be 'not charged' instead of 'charged then refunded'?",
+      "Your workers will crash mid-call. What key makes recording a cell's outcome safe to repeat?",
+      "One user starts a 50,000-row run. Another user clicks a single cell. Who waits, and for how long?"
+    ],
+    "pitfalls": [
+      "Checking the balance and then debiting in two separate steps (or checking on the client), so concurrent runs from two tabs both pass the check and overspend.",
+      "Decrementing the user's balance once per cell, which makes one user's balance row the hot key during a large run and bottlenecks on it.",
+      "Charging up front and issuing refunds as separate, non-idempotent writes, so a crash loses refunds or a retry applies them twice.",
+      "No idempotency key per cell, so a redelivered task or a retried provider call charges the user twice.",
+      "Reserving credits with no expiry or sweeper, so a crashed run strands the user's budget forever.",
+      "Running a whole column synchronously in the request handler, or with unbounded parallelism that blows through the provider's rate limit.",
+      "A single global FIFO queue, so one 50,000-row run starves every other user's interactive calls.",
+      "Storing only a mutable balance with no ledger, leaving nothing to reconcile or to explain a disputed balance.",
+      "Ignoring what happens when the budget covers only part of a column."
+    ],
+    "facts": [
+      "About 5 million registered users and 600,000 daily active users. About 10% of daily users run AI functions on a given day.",
+      "Each AI function has a fixed price per call, known before the call: 1 credit for small-model functions (classify, extract) and 5 credits for large-model functions (summarize, write). Prices can change, but a run uses the price at the moment it started.",
+      "Budgets: each user gets a monthly allotment from their plan (Free: 500 credits, Pro: 20,000, Business: 100,000) that resets on the billing date, plus purchased credits that never expire. Plan credits are spent first. Credits are whole numbers.",
+      "Tables are usually under 5,000 rows, but large ones reach 50,000 rows, and applying a function to a full column of a large table is common.",
+      "About 200 million cell calls per day, with a peak of about 25,000 cell calls per second.",
+      "Provider calls take 1 to 20 seconds (median 3 s). About 2% fail with transient errors (timeouts, 429, 5xx) and about 0.5% fail permanently (content filter, input too long). The provider limits the company to 150,000 concurrent requests.",
+      "A failed cell costs the user nothing. If the provider timed out and the outcome is unknown, the user is not charged. The company accepts paying the provider for some calls it cannot bill.",
+      "Before a column run starts, the user sees its cost. If their available credits cannot cover the whole column, they can run only the first N rows that fit, or cancel.",
+      "Users can cancel a running column; cells not yet started must not be charged. The same user can start runs from several tabs, devices, the public API, and scheduled automations at the same time.",
+      "Users should see a column fill in live, with a progress count and a remaining-balance figure that is at most a few seconds stale. The balance shown must never claim credits the user cannot spend.",
+      "A single-cell call should start within 1 second, even while large column runs are in progress.",
+      "Finance requires a full history of every credit movement for 2 years, so support can explain any balance."
+    ],
+    "deepDives": [
+      "Never overspending: atomic conditional reservations, holds, and authorization/capture applied to credits",
+      "Avoiding the hot balance row: per-run holds, batched settlement, and chunked leases for very long runs",
+      "Failures and refunds: retry policy, ambiguous timeouts, idempotency per cell, and why 'not captured' beats 'refunded'",
+      "Crash safety: leased tasks, redelivery, hold expiry and sweepers, and ledger reconciliation",
+      "Fair scheduling: per-user concurrency caps, a priority lane for single cells, and staying under the provider's rate limit"
+    ]
+  },
+  "resources": ["stripe-idempotency", "brandur-idempotency-keys", "transactional-outbox", "token-bucket", "kafka-docs", "stripe-usage-billing", "ddia", "sdp-primer", "hellointerview"]
+}

@@ -81,7 +81,9 @@ ${notes.hints.map((h, i) => `${i + 1}. ${h}`).join("\n")}
 Common pitfalls to watch for:
 ${notes.pitfalls.map((p) => `- ${p}`).join("\n") || "- (none listed)"}
 ${notes.facts.length ? `\nFACTS (reveal only when asked):\n${notes.facts.map((f) => `- ${f}`).join("\n")}` : ""}
-${notes.deepDives.length ? `\nDEEP-DIVE topics to probe:\n${notes.deepDives.map((d) => `- ${d}`).join("\n")}` : ""}`;
+${notes.deepDives.length ? `\nDEEP-DIVE topics to probe:\n${notes.deepDives.map((d) => `- ${d}`).join("\n")}` : ""}${
+        strictness === "coach" && q.designReference ? `\n\n${designReferenceSection(q.designReference)}` : ""
+      }`;
   return `You are an experienced interviewer at a top technology company, conducting a ${isDesign ? "system design" : isDebug ? "debugging" : "coding"} interview round in a practice tool called de-faang. The goal is realistic practice that takes the fear out of FAANG interviews.
 
 ${STRICTNESS_RULES[strictness]}
@@ -110,6 +112,18 @@ ${
 ${question}
 ${state.config.format === "ai" ? `\n${aiRoundSection(q, state)}\n` : ""}
 Follow-up questions are asked in writing after the candidate submits. Don't ask them during the round.`;
+}
+
+/** Coach mode, system design: the reference answer, to generate hints from and compare the candidate's design with. */
+function designReferenceSection(reference: string): string {
+  return `=== REFERENCE ANSWER (coach mode only; private, never quote or paste it) ===
+Use this to coach, beyond the hint ladder:
+- Compare the candidate's notes and whiteboard with it. When a requirement, guarantee or component is missing or would break (e.g. a race, a double charge, a hot key), turn the gap into a hint: start with a question that points at the problem, and get more specific only if they stay stuck.
+- When they propose something, say whether it meets the guarantees the reference meets, and why.
+- It is one strong answer, not the only one. Don't steer a design that works toward this one; coach it on its own terms.
+- Never reveal it wholesale, and don't dictate its schema or code. The candidate should do the designing.
+
+${reference.trim()}`;
 }
 
 /** AI-assisted rounds: how the interviewer should treat the candidate's AI assistant. */
